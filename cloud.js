@@ -1,6 +1,10 @@
 /* Optional Firebase cloud sync for teacher dashboard submissions.
    Works fully offline/local if no Firebase config is provided via the "Cloud" modal. */
 
+// Student names are saved in Firestore only as an "enc1-..." code and decoded here in the page.
+import './student-name-crypto.js';
+const NAME_FIELDS = ['name'];
+
 let db = null;
 let auth = null;
 let currentUser = null;
@@ -67,11 +71,15 @@ function listenToSubmissions(firestore) {
   if (!db || !currentUser) return;
   const appId = typeof __app_id !== 'undefined' ? __app_id : 'fiske-model-quiz-app';
   const colRef = firestore.collection(db, 'artifacts', appId, 'public', 'data', 'submissions');
-  firestore.onSnapshot(colRef, (snapshot) => {
-    const cloudData = [];
+  let snapshotSeq = 0;
+  firestore.onSnapshot(colRef, async (snapshot) => {
+    const seq = ++snapshotSeq;
+    let cloudData = [];
     snapshot.forEach(docSnap => {
       cloudData.push({ id: docSnap.id, ...docSnap.data() });
     });
+    cloudData = await window.NameCrypto.decryptList(cloudData, NAME_FIELDS);
+    if (seq !== snapshotSeq) return; // a newer snapshot arrived while decoding
     cloudData.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
     if (cloudData.length > 0 && onSubmissionsUpdateCallback) {
       onSubmissionsUpdateCallback(cloudData);
@@ -85,7 +93,7 @@ export async function saveResultToCloud(record) {
     const firestore = await import('https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js');
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'fiske-model-quiz-app';
     const colRef = firestore.collection(db, 'artifacts', appId, 'public', 'data', 'submissions');
-    await firestore.addDoc(colRef, record);
+    await firestore.addDoc(colRef, await window.NameCrypto.encryptFields(record, NAME_FIELDS));
   } catch (e) {
     console.error('Save error to cloud:', e);
   }
